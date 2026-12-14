@@ -7,19 +7,20 @@
 // window.__shotReady for a screenshot.
 import { createRandom } from './random.js';
 import { createWorld, step } from './world.js';
-import { ACTION_CONFIRM, ACTION_HELP, ACTION_NEW_SEED, createInput } from './input.js';
-import { createRenderer, SCREEN_HELP, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { ACTION_CONFIRM, ACTION_HELP, ACTION_NEW_SEED, ACTION_DIFFICULTY, ACTION_JOURNAL, ACTION_MAP, createInput } from './input.js';
+import { createRenderer, SCREEN_HELP, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, SCREEN_JOURNAL, SCREEN_MAP, SCREEN_DIFFICULTY } from './render.js';
 import { stageShot } from './shots.js';
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const seedParam = params.get('seed');
+const difficultyParam = params.get('difficulty') || 'normal';
 const seed = seedParam !== null && seedParam !== '' ? seedParam : String(Math.floor(Math.random() * 900000) + 100000);
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
 const renderer = createRenderer(canvas);
-let world = createWorld(seed);
+let world = createWorld(seed, difficultyParam);
 
 function announce(message) {
   status.textContent = message;
@@ -47,10 +48,55 @@ function runGame() {
     announce(`Climbing. ${world.quest.title}.`);
   }
 
-  function newMountain(newSeed) {
-    world = createWorld(newSeed);
+  function newMountain(newSeed, newDifficulty = world.difficulty) {
+    world = createWorld(newSeed, newDifficulty);
     screen = SCREEN_TITLE;
-    announce(`A new mountain, seed ${newSeed}. Press Enter to climb.`);
+    announce(`A new mountain, seed ${newSeed}. Trail: ${world.difficultyData.name}. Press Enter to climb.`);
+  }
+
+  function openJournal() {
+    if (screen === SCREEN_PLAY) {
+      screen = SCREEN_JOURNAL;
+      announce('Journal opened. Press J or Esc to close.');
+    } else if (screen === SCREEN_JOURNAL) {
+      screen = SCREEN_PLAY;
+      announce('Journal closed.');
+    }
+  }
+
+  function openMap() {
+    if (screen === SCREEN_PLAY) {
+      screen = SCREEN_MAP;
+      announce('Map view opened. Press M or Esc to close.');
+    } else if (screen === SCREEN_MAP) {
+      screen = SCREEN_PLAY;
+      announce('Map closed.');
+    }
+  }
+
+  function openDifficulty() {
+    if (screen === SCREEN_TITLE || screen === SCREEN_OVER) {
+      screen = SCREEN_DIFFICULTY;
+      announce('Select difficulty. Press 1/2/3 or Esc to cancel.');
+    } else if (screen === SCREEN_DIFFICULTY) {
+      screen = SCREEN_TITLE;
+      announce('Difficulty selection cancelled.');
+    }
+  }
+
+  function selectDifficulty(key) {
+    const difficulties = { '1': 'easy', '2': 'normal', '3': 'hard' };
+    if (difficulties[key]) {
+      const diff = difficulties[key];
+      const diffData = world.difficultyData; // Use current world's difficulty data for unlock check
+      // Check unlocks from meta
+      const unlocked = diffData.unlock || world.meta.unlocks[diff];
+      if (unlocked || diff === 'easy' || diff === 'normal') {
+        newMountain(world.seedText, diff);
+      } else {
+        announce(`${diff} difficulty is locked. Win on normal to unlock.`);
+      }
+    }
   }
 
   function frame() {
@@ -61,9 +107,29 @@ function runGame() {
     } else if (actions & ACTION_HELP) {
       if (screen === SCREEN_HELP) screen = SCREEN_PLAY;
       else if (screen === SCREEN_PLAY) screen = SCREEN_HELP;
+      else if (screen === SCREEN_JOURNAL) screen = SCREEN_PLAY;
+      else if (screen === SCREEN_MAP) screen = SCREEN_PLAY;
+      else if (screen === SCREEN_DIFFICULTY) screen = SCREEN_TITLE;
+      else if (screen === SCREEN_OVER) screen = SCREEN_TITLE;
     } else if (actions & ACTION_CONFIRM) {
       if (screen === SCREEN_TITLE) startGame();
-      else if (screen === SCREEN_OVER) newMountain(seed);
+      else if (screen === SCREEN_OVER) newMountain(world.seedText);
+      else if (screen === SCREEN_JOURNAL) screen = SCREEN_PLAY;
+      else if (screen === SCREEN_MAP) screen = SCREEN_PLAY;
+      else if (screen === SCREEN_DIFFICULTY) screen = SCREEN_TITLE;
+    } else if (actions & ACTION_DIFFICULTY) {
+      openDifficulty();
+    } else if (actions & ACTION_JOURNAL) {
+      openJournal();
+    } else if (actions & ACTION_MAP) {
+      openMap();
+    }
+    // Difficulty selection keys
+    if (screen === SCREEN_DIFFICULTY) {
+      const move = input.takeMove();
+      if (move && ['1', '2', '3'].includes(move)) {
+        selectDifficulty(move);
+      }
     }
     if (screen === SCREEN_PLAY) {
       const move = input.takeMove();

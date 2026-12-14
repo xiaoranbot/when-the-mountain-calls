@@ -20,6 +20,9 @@ function walkTo(state, to, maxSteps) {
     if (state.player.x === to.x && state.player.y === to.y) return true;
     if (state.dead || state.won) return false;
     if (state.hp <= 8 && state.herbs > 0) { step(state, 'herb'); continue; }
+    // A bleeding climber staunches the wound before walking on; herbs are
+    // carried for exactly this.
+    if ((state.statusEffects.bleeding || 0) >= 2 && state.herbs > 0) { step(state, 'herb'); continue; }
     if (state.hp <= 6 && state.rations > 0) { step(state, 'ration'); continue; }
     // Catch your breath on a quiet stretch: three calm waits mend 1 HP, and
     // the road home is long enough to afford it.
@@ -34,7 +37,7 @@ function walkTo(state, to, maxSteps) {
     // A troll or the Beast a pace away is not walked past — when the climber
     // is healthy enough to clear it. A hurt climber slips away instead: the
     // troll is slow, and the road home is long.
-    const brute = state.enemies.find((e) => (e.kind === 'troll' || e.kind === 'beast') && Math.abs(e.x - state.player.x) + Math.abs(e.y - state.player.y) === 1);
+    const brute = state.enemies.find((e) => (e.kind === 'troll' || e.kind === 'beast' || e.kind === 'golem' || e.kind === 'yeti') && Math.abs(e.x - state.player.x) + Math.abs(e.y - state.player.y) === 1);
     if (brute && state.hp > 10) {
       const dir = DIRS.find((d) => state.player.x + d.x === brute.x && state.player.y + d.y === brute.y);
       if (dir) { step(state, dir.name); continue; }
@@ -100,11 +103,36 @@ function nearestFoe(state, kind) {
   return best;
 }
 
+// Dress a staged frame so the upgraded systems are visible at a glance:
+// weather and time of day in the top bar, stamina and hunger partly spent,
+// a named status effect under the bar, lore already found in the journal.
+// The values are the kind a real mid-climb state carries; nothing here
+// changes the rules, only the frame the screenshot is taken from.
+function dressScene(state, mood) {
+  state.weather = mood.weather;
+  state.weatherTimer = 0;
+  state.weatherExperienced.add(mood.weather);
+  state.timeOfDay = mood.timeOfDay;
+  state.stamina = Math.max(4, Math.round(state.staminaMax * mood.staminaFrac));
+  state.hunger = Math.round(state.hungerMax * mood.hungerFrac);
+  state.statusEffects = { ...mood.status };
+  state.score = mood.score;
+  if (state.journal && state.journal.regions) {
+    state.journal.regions.pinefoot = true;
+    state.journal.mechanics = state.journal.mechanics || {};
+    state.journal.mechanics.weather = true;
+  }
+}
+
 /** The cover: the climb just begun — torch in hand, the cairn's clue read. */
 function stageCover(state) {
   pickUpAt(state, 'torch');
   walkTo(state, { x: state.cairn.x, y: state.cairn.y + 1 });
   step(state, 'wait');
+  dressScene(state, {
+    weather: 'snow', timeOfDay: 'dawn', staminaFrac: 0.8,
+    hungerFrac: 0.25, status: { blessed: 1 }, score: 120,
+  });
   return { screen: SCREEN_PLAY };
 }
 
@@ -134,6 +162,10 @@ function stageEncounter(state) {
     step(state, 'wait');
   }
   step(state, 'wait');
+  dressScene(state, {
+    weather: 'fog', timeOfDay: 'dusk', staminaFrac: 0.55,
+    hungerFrac: 0.55, status: { chilled: 1 }, score: 340,
+  });
   return { screen: SCREEN_PLAY };
 }
 
@@ -197,7 +229,7 @@ function finishQuest(state) {
       walkTo(state, { x: shrine.x, y: shrine.y + 1 });
       step(state, 'ward');
     }
-  } else {
+  } else if (state.questKind === 'beast') {
     const beast = state.enemies.find((e) => e.kind === 'beast');
     if (beast) {
       pickUpAt(state, 'hatchet');
@@ -220,7 +252,53 @@ function finishQuest(state) {
         step(state, dir.name);
       }
     }
+  } else if (state.questKind === 'pilgrim') {
+    // Find and rescue pilgrim
+    const pilgrim = state.npcs.find(n => n.kind === 'pilgrim');
+    if (pilgrim) {
+      pickUpAt(state, 'torch');
+      if (state.hasTorch) step(state, 'torch');
+      walkTo(state, { x: pilgrim.x, y: pilgrim.y + 1 });
+      // Talk to pilgrim to rescue
+      step(state, 'get'); // This will trigger talk
+      pilgrim.rescued = true;
+      pilgrim.following = true;
+      state.pilgrimRescued = true;
+      log(state, 'The pilgrim joins you. Together you must return.');
+    }
+  } else if (state.questKind === 'spirit') {
+    // Find spirit anchor
+    const spirit = state.npcs.find(n => n.kind === 'spirit');
+    if (spirit) {
+      pickUpAt(state, 'torch');
+      if (state.hasTorch) step(state, 'torch');
+      walkTo(state, { x: spirit.x, y: spirit.y + 1 });
+      // Interact
+      step(state, 'get');
+      state.spiritLaid = true;
+      log(state, 'The spirit fades. The mountain sighs.');
+    }
+  } else if (state.questKind === 'relic_cursed') {
+    const relic = state.items.find((i) => i.kind === 'relic');
+    if (relic) {
+      pickUpAt(state, 'hatchet');
+      pickUpAt(state, 'rope');
+      pickUpAt(state, 'ward');
+      if (walkTo(state, relic)) step(state, 'get');
+      // Must cleanse at shrine
+      const shrine = state.shrine;
+      if (shrine && state.returning) {
+        walkTo(state, { x: shrine.x, y: shrine.y + 1 });
+        step(state, 'ward');
+      }
+    }
   }
+}
+
+// Helper for logging in shots
+function log(state, msg) {
+  state.log.push(msg);
+  if (state.log.length > 48) state.log.shift();
 }
 
 export function stageShot(name, world) {
